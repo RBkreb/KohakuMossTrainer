@@ -81,6 +81,14 @@ EVA = {
 >
 > **建议：质量优先的训练直接关闭 `BLOCKSKIP`；跳层时只跳头部 `(n, 0)`。**
 
+### DoRA 幅度-方向协同（`DORA_COLLAB`）
+
+显式损失把相关性推向目标：
+
+```
+L = λ · (ρ − ρ_target)²,   ρ = Pearson(Δm, ‖ΔV‖),   λ = weight · clip(1 + |ρ − ρ_target|/κ, lmin, lmax)
+```
+
 ### SVIR+EK（`QUALITY_CHECK`）
 
 到达权重检查点时对`Wdown`因子做静态检查
@@ -209,6 +217,17 @@ RANK_CHECK = {"step": 10}   # 或 True；{"step","layers","keep","timeout"}
 | `PLANNER_KWARGS["smin"]` | 512 | patch 训练分辨率（`RESOLUTION_MODE="patch"`） |
 | `PLANNER_KWARGS["smax"]` | 1024 | sigma=1 时的裁剪边长上限 |
 
+### 幅度-方向协同参数（`DORA_COLLAB`）
+
+`None` 关闭，`{}` 用默认。需要 `DORA = True`。
+
+| key | 默认 | 含义 |
+| --- | --- | --- |
+| `weight` | 0.01 | `λ_base`；0 = 只观测 |
+| `target` | −0.55 | `ρ_target`，取值 (−1, 1) |
+| `kappa` | 0.1 | 偏差达到阈值时增益翻倍 |
+| `lmin` / `lmax` | 0.5 / 2.0 | 增益裁剪 |
+
 ### 静态质量检查参数（`QUALITY_CHECK`）
 
 | key | 默认 | 含义 |
@@ -321,6 +340,7 @@ RTX 3090，attn 3072×3072 / 12288 token，fwd+bwd，bf16，单层合成基准
   均匀 fold 可精确导出（`R(cW) = cR(W)`），逐行 fold 会按层拒绝。
   默认 `PRESET` 下逐行层数为 0。
 - EVA 的收敛日志（`N/M converged`）在退化子空间上会偏低：逐分量余弦会在 ±1 之间摆动，这是正常现象。
+- `DORA_COLLAB` 的 `ρ_target = −0.55` 是在 CLIP / Flickr30k 全参微调上得到的统计量。
 
 ## 原理
 
@@ -353,6 +373,15 @@ EVA 更改训练起步初始值。
 - 每层一个 `SVDHook`，对层输入的 token 行做增量 PCA。
 - LoRA / LoCon / NaRA：`lora_down = components[:DIM]`，`lora_up = 0`。
 - LoKr / NaRA-LoKr：取块 Gram 矩阵的顶部特征向量（Kronecker 约束下的主导方向）；`w2_a = 0`，`w1` 保持随机初始化。
+
+## 幅度-方向协同
+
+DoRA 的幅度 `m` 与方向 `V/‖V‖` 是两套参数；全参微调上发现两者的**累计更新**强负相关
+（幅度增大的通道方向改动小），DoRA 的隐式耦合只能影响部分，用一项损失把相关系数拉向
+目标值。按 joint block 聚合：块内各层的 `Δm` 与 `‖ΔV‖` 拼接后计算单个 Pearson，块间取均值，
+增益随偏差线性放大并裁剪。
+
+`ΔV` 取低秩增量 `BA`，Gram 形式 `B(AAᵀ)Bᵀ` 的对角给出 `‖(BA)_i‖`，`O(out·r²)`。
 
 ## 样例
 
@@ -417,6 +446,20 @@ EVA 更改训练起步初始值。
 ```
 
 - 论文：<https://arxiv.org/abs/2603.20755>
+
+### Breaking DoRA's Efficiency Ceiling — 幅度-方向协同强化
+
+```bibtex
+@inproceedings{wang2026breaking,
+  title     = {Breaking {DoRA}'s Efficiency Ceiling: Explicit Magnitude-Direction Collaborative Reinforcement for Parameter-Efficient Fine-Tuning},
+  author    = {Wang, Cheng and Zeng, Tongfei and Yang, Hang and Zang, Hao and Zhou, Zilan},
+  booktitle = {The 2nd International Conference on Artificial Intelligence, Virtual Reality and Interaction Design (AIVRID)},
+  year      = {2026},
+  doi       = {10.1145/3820915.3820964}
+}
+```
+
+- DOI：<https://doi.org/10.1145/3820915.3820964>
 
 ### SVIR + EK
 

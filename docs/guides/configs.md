@@ -244,6 +244,7 @@ extend it with `kohakumoss-config new --from <name>`:
 | `lora_xpu_b50` | base_lora + vram_16g + precision_bf16, `BASE_PRECISION="int8"`, 6144 tokens (Intel Arc Pro B50) |
 | `lora_ddp` | base_lora + vram_24g + precision_bf16 + parallel_ddp (two GPUs, Linux) |
 | `dora` | base_lora + algo_dora + vram_24g + precision_bf16 |
+| `dora_collab` | base_lora + algo_dora_collab + vram_24g + precision_bf16 |
 | `lycoris_loha`, `lycoris_lokr`, `lycoris_oft` | base_lora + algo_loha / algo_lokr / algo_oft + vram_24g + precision_bf16 |
 | `full_24g_offload` | base_full + vram_24g_full (one 24 GB GPU) |
 | `full_fsdp_4xv100` | base_full + precision_fp16 + parallel_fsdp, four GPUs, 8192 tokens |

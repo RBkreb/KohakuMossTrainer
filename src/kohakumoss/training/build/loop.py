@@ -5,6 +5,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
+from kohakumoss.adapters.collab import build_collab
 from kohakumoss.adapters.nara.context import set_context
 from kohakumoss.diffusion.objective import WEIGHTINGS, TokenNormalizer
 from kohakumoss.diffusion.timestep import TIMESTEPS
@@ -94,7 +95,7 @@ def build_step(
     prepared micro-batch; `forward` is the module the step calls instead of the
     backbone (the backbone under torch DDP); `penalty` adds STREAM_LOSS (the
     training step; validation steps report the plain loss), and with it the teacher
-    term and HARD_WEIGHT."""
+    term, HARD_WEIGHT and DORA_COLLAB."""
     masked = is_masked(k)
     loss = build_loss(k, built)
     sampler = sampler or build(
@@ -125,6 +126,7 @@ def build_step(
         rank=data_rank,
         keep=None if recorder is None else recorder.keep,
         penalty=build_penalty(k, built.backbone) if penalty else None,
+        collab=build_collab(k, built.trainable) if penalty else None,
         probe=build_probe(k, built.backbone) if penalty else None,
         **extra,
     )

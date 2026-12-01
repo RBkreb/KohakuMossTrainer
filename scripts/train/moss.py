@@ -96,6 +96,7 @@ ALGO_KWARGS = (
 )  # e.g. {"factor": 8} for lokr, {"constraint": 0.0} for oft (DIM is the OFT block size)
 DORA = False
 DORA_DETACH = False  # True detaches the DoRA weight norm in training (the DoRA layers then run LyCORIS's unfused path)
+DORA_COLLAB = None  # magnitude-direction collaborative loss on DORA: {} = defaults, {"weight", "target", "kappa", "lmin", "lmax"}; weight 0 reports rho and adds nothing (docs/internals/adapter-collab.md)
 NARA = False  # True conditions the lora / loha / lokr delta on the noise level (the NARA switch; see docs/internals/adapter-nara.md)
 SORA_POST_ORTHO = 0  # SORA rotation of the layer output: {"rank": 1, "initial_s_p": 1.0} (or a bare rank / True); stacks with DoRA (docs/internals/adapter-sora.md)
 SORA_PRE_DIAG = False  # SORA learned base-output channel scale, replaces DoRA (mutually exclusive with DORA)

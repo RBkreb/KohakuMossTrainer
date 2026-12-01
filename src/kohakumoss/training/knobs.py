@@ -7,6 +7,7 @@ import re
 import torch
 
 from kohakumoss.adapters.build.config import config_from_knobs
+from kohakumoss.adapters.collab import collab_problems
 from kohakumoss.diffusion.objective import LOSSES, WEIGHTINGS
 from kohakumoss.diffusion.timestep import TIMESTEPS
 from kohakumoss.encoders.knob_names import ENCODER_FIELDS, RENAMED_SAMPLE, SAMPLE_NAMES
@@ -74,8 +75,8 @@ KNOWN = frozenset(
     VAE_ENCODE VAE_DTYPE ENCODE_DEVICES ENCODE_DEPTH ENCODE_CHUNK TRAIN_TEXT_REFINER DATASETS
     RESOLUTION_MODE TARGET_AREA SIZE_STEP ASPECT_RANGE UPSCALE MAX_TOKENS BATCH_SIZE
     CAPTION TEXT_DROP LATENT_CACHE TEXT_CACHE CACHE_DTYPE CACHE_DIR CAPTION_VARIANTS FLIP
-    NUM_WORKERS SEED ALGO PRESET DIM ALPHA ALGO_KWARGS DORA DORA_DETACH NARA DROPOUT
-    SORA_POST_ORTHO SORA_PRE_DIAG EVA
+    NUM_WORKERS SEED ALGO PRESET DIM ALPHA ALGO_KWARGS DORA DORA_DETACH DORA_COLLAB NARA
+    DROPOUT SORA_POST_ORTHO SORA_PRE_DIAG EVA
     ADAPTER_MODE TRAIN_NORMS TIMESTEP TIMESTEP_KWARGS LOSS LOSS_KWARGS OPTIMIZER LR
     LR_GROUPS
     BETAS EPS WEIGHT_DECAY WD_RULES SCHEDULE GRAD_CLIP EMA PRECISION KEEP_FP32 FP16_FIX
@@ -313,6 +314,7 @@ def validate(k: dict) -> list[str]:
     p += quality_problems(k)
     p += rank_check_problems(k)
     p += stream_loss_problems(k)
+    p += collab_problems(k)
     p += step_sync_problems(k)
     p += wd_target_problems(k, is_full(k))
     p += outlier_problems(k, is_full(k))

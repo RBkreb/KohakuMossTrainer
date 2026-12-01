@@ -241,7 +241,8 @@ class TrainStep:
     The training step's loss is `hard_weight` x the data loss, plus with a `teacher`
     (prepared batch -> its velocity, no grad) `distill_weight` x the same token loss
     against the teacher's velocity under `distill_weighting`, plus the stream
-    `penalty`.
+    `penalty`, plus the DoRA magnitude-direction `collab` term (whose own weighting
+    lives in the term).
     """
 
     def __init__(
@@ -259,6 +260,7 @@ class TrainStep:
         rank: int = 0,
         keep: Callable | None = None,
         penalty=None,
+        collab=None,
         probe=None,
         teacher: Callable | None = None,
         hard_weight: float = 1.0,
@@ -266,13 +268,17 @@ class TrainStep:
         distill_weighting: Callable | None = None,
     ):
         self.penalty = penalty
+        self.collab = collab
         self.probe = probe
         self.teacher = teacher
         self.hard_weight = float(hard_weight)
         self.distill_weight = float(distill_weight)
         self.distill_weighting = distill_weighting or weighting
         self.composite = (
-            penalty is not None or teacher is not None or self.hard_weight != 1.0
+            penalty is not None
+            or collab is not None
+            or teacher is not None
+            or self.hard_weight != 1.0
         )
         self.pre_forward = pre_forward or nothing
         self.keep = keep or nothing
@@ -339,8 +345,9 @@ class TrainStep:
         """hard x data loss + distill x teacher loss + the stream penalty, the penalty
         weighted by this micro-batch's share of the step's loss tokens (the step total
         is the token-weighted mean); `loss_task` / `loss_distill` are this
-        micro-batch's own means. On probe steps, the per-term gradient metrics
-        (STREAM_LOSS_PROBE)."""
+        micro-batch's own means. The DoRA collaborative term is parameter-only and
+        takes the same share, so a step adds it once. On probe steps, the per-term
+        gradient metrics (STREAM_LOSS_PROBE)."""
         collect = (
             self.penalty.collecting()
             if self.penalty is not None
@@ -363,6 +370,13 @@ class TrainStep:
             loss = loss + penalty * share
             probed.update({name: value * share for name, value in terms.items()})
             parts.update(stream)
+        if self.collab is not None:
+            # Parameter-only, so `share` (which sums to 1 over the step's micro-batches)
+            # adds it exactly once per optimiser step whatever GRAD_ACC is.
+            collab, collab_metrics = self.collab.take()
+            if collab is not None:
+                loss = loss + collab * share
+            parts.update(collab_metrics)
         if self.probe is not None and self.probe.due(step):
             parts.update(self.probe.measure(probed))
         return StepOut(loss, denom, parts)

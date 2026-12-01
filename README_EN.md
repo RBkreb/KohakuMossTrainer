@@ -92,6 +92,14 @@ directions. It raises the starting point of convergence.
 >
 > **Recommendation: disable `BLOCKSKIP` for quality runs** if you skip at all, **head only `(n, 0)`** 
 
+### DoRA magnitude-direction collaboration (`DORA_COLLAB`)
+
+adds an explicit loss that pushes the correlation to a target:
+
+```
+L = λ · (ρ − ρ_target)²,   ρ = Pearson(Δm, ‖ΔV‖),   λ = weight · clip(1 + |ρ − ρ_target|/κ, lmin, lmax)
+```
+
 ### SVIR+EK (`QUALITY_CHECK`)
 
 At every checkpoint write check the `Wdown`
@@ -225,6 +233,17 @@ small; larger `r_p` has diminishing returns while inference cost rises monotonic
 | `PLANNER_KWARGS["smin"]` | 512 | patch training resolution (`RESOLUTION_MODE="patch"`) |
 | `PLANNER_KWARGS["smax"]` | 1024 | crop side at sigma=1 |
 
+### Magnitude-direction collaboration parameters (`DORA_COLLAB`)
+
+`None` is off, `{}` takes the defaults, Requires `DORA = True`.
+
+| key | default | meaning |
+| --- | --- | --- |
+| `weight` | 0.01 | `λ_base`; 0 = report only |
+| `target` | −0.55 | `ρ_target`, in (−1, 1) |
+| `kappa` | 0.1 | deviation at which the gain doubles |
+| `lmin` / `lmax` | 0.5 / 2.0 | gain clip |
+
 ### Static quality check parameters (`QUALITY_CHECK`)
 
 | key | default | meaning |
@@ -354,6 +373,7 @@ The rotation (Post-Ortho) is the main cost: it reads and writes the whole
   is 0.
 - EVA's convergence log (`N/M converged`) reads low on degenerate subspaces because the
   per-component cosine flips between ±1; this is normal.
+- `DORA_COLLAB`'s `ρ_target = −0.55` is a statistic measured on CLIP / Flickr30k full fine-tuning. 
 
 ## How it works
 
@@ -394,6 +414,17 @@ EVA changes the starting values training begins from.
 - LoKr / NaRA-LoKr: the top eigenvectors of the block Gram matrix (the dominant
   directions under the Kronecker constraint); `w2_a = 0` and `w1` keeps its random
   initialisation.
+
+## Magnitude-direction collaboration
+
+DoRA's magnitude `m` and direction `V/‖V‖` are two parameter sets; 
+under full fine-tuning their **cumulative** updates are strongly anti-correlated (channels
+where the magnitude grows shift direction least) and that DoRA's implicit coupling only
+recovers part of it, so adds a loss pulling the correlation to a target. Here it is
+aggregated per joint block: one Pearson over the block's concatenated `Δm` and `‖ΔV‖`,
+meaned over blocks, with a gain that grows with the deviation and is clipped.
+
+`ΔV` is the low-rank update `BA` give `‖(BA)_i‖` through the Gram form `B(AAᵀ)Bᵀ` in `O(out·r²)`. 
 
 ## Examples
 
@@ -457,6 +488,20 @@ EVA changes the starting values training begins from.
 ```
 
 - Paper: <https://arxiv.org/abs/2603.20755>
+
+### Breaking DoRA's Efficiency Ceiling — magnitude-direction collaboration
+
+```bibtex
+@inproceedings{wang2026breaking,
+  title     = {Breaking {DoRA}'s Efficiency Ceiling: Explicit Magnitude-Direction Collaborative Reinforcement for Parameter-Efficient Fine-Tuning},
+  author    = {Wang, Cheng and Zeng, Tongfei and Yang, Hang and Zang, Hao and Zhou, Zilan},
+  booktitle = {The 2nd International Conference on Artificial Intelligence, Virtual Reality and Interaction Design (AIVRID)},
+  year      = {2026},
+  doi       = {10.1145/3820915.3820964}
+}
+```
+
+- DOI: <https://doi.org/10.1145/3820915.3820964>
 
 ### SVIR + EK
 
