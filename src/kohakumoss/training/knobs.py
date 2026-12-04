@@ -8,6 +8,7 @@ import torch
 
 from kohakumoss.adapters.build.config import config_from_knobs
 from kohakumoss.adapters.collab import collab_problems
+from kohakumoss.adapters.flowra import problems as flowra_problems
 from kohakumoss.diffusion.objective import LOSSES, WEIGHTINGS
 from kohakumoss.diffusion.timestep import TIMESTEPS
 from kohakumoss.encoders.knob_names import ENCODER_FIELDS, RENAMED_SAMPLE, SAMPLE_NAMES
@@ -76,7 +77,7 @@ KNOWN = frozenset(
     RESOLUTION_MODE TARGET_AREA SIZE_STEP ASPECT_RANGE UPSCALE MAX_TOKENS BATCH_SIZE
     CAPTION TEXT_DROP LATENT_CACHE TEXT_CACHE CACHE_DTYPE CACHE_DIR CAPTION_VARIANTS FLIP
     NUM_WORKERS SEED ALGO PRESET DIM ALPHA ALGO_KWARGS DORA DORA_DETACH DORA_COLLAB NARA
-    DROPOUT SORA_POST_ORTHO SORA_PRE_DIAG EVA
+    DROPOUT SORA_POST_ORTHO SORA_PRE_DIAG EVA FLOWRA FLOWRA_RANKS
     ADAPTER_MODE TRAIN_NORMS TIMESTEP TIMESTEP_KWARGS LOSS LOSS_KWARGS OPTIMIZER LR
     LR_GROUPS
     BETAS EPS WEIGHT_DECAY WD_RULES SCHEDULE GRAD_CLIP EMA PRECISION KEEP_FP32 FP16_FIX
@@ -315,6 +316,7 @@ def validate(k: dict) -> list[str]:
     p += rank_check_problems(k)
     p += stream_loss_problems(k)
     p += collab_problems(k)
+    p += flowra_problems(k)
     p += step_sync_problems(k)
     p += wd_target_problems(k, is_full(k))
     p += outlier_problems(k, is_full(k))

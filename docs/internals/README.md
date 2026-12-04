@@ -21,6 +21,7 @@ does on the device. Start from the [concepts](../concepts/README.md) and
 | | [adapter-nara.md](adapter-nara.md) | NaRA: the shared noise-conditioned hypernetwork, its context, state and exports |
 | | [adapter-sora.md](adapter-sora.md) | SORA: Post-Ortho rotation and Pre-Diag base scale, their forwards, exports and cost |
 | | [adapter-eva.md](adapter-eva.md) | EVA: activation-SVD calibration and input-factor initialisation |
+| | [adapter-flowra.md](adapter-flowra.md) | FLowRA: flow-guided per-module rank allocation from a calibration pass before the adapter build |
 | | [adapter-collab.md](adapter-collab.md) | DORA_COLLAB: the magnitude-direction correlation, the block loss, its five open definitions, cost and what it measures on MOSS-Image |
 | training | [blockskip.md](blockskip.md) | DiT-BlockSkip: dynamic patch sampling, block skipping with precomputed residual features, the two-stage alignment contract, measured gain and quality warning |
 | | [quality.md](quality.md) | QUALITY_CHECK: static SVIR + excess-kurtosis inspection of the Wdown factors at every checkpoint write |

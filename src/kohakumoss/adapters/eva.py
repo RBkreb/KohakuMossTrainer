@@ -191,18 +191,27 @@ def calibrate(k: dict, built, step, loader, device, autocast) -> None:
             aset.end_step()
         for h in handles:
             h.remove()
-        canonical, hooks, aliases = {}, {}, {}
+        canonical, aliases = {}, {}
         for t in targets:
             fp = marks[t.path]
             if fp in canonical:
                 aliases[t.path] = canonical[fp]
-                continue
-            canonical[fp] = t.path
+            else:
+                canonical[fp] = t.path
+        members = {}
+        for t in targets:
+            members.setdefault(aliases.get(t.path, t.path), []).append(t)
+        hooks = {}
+        for root, group in members.items():
+            # the shared SVD carries enough components for the group's largest rank
             hook = SVDHook(
-                _components(t), float(cfg["sim_thresh"]), str(cfg["precision"])
+                max(_components(t) for t in group),
+                float(cfg["sim_thresh"]),
+                str(cfg["precision"]),
             )
+            t = group[0]
             handle = t.linear.register_forward_pre_hook(hook)
-            hooks[t.path] = (t, hook, handle)
+            hooks[root] = (t, hook, handle)
         converged, used = set(), 0
         for i, batch in enumerate(batches):
             with torch.no_grad():

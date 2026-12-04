@@ -246,12 +246,14 @@ def build_model(
     world: int = 1,
     text_tokens: int | None = None,
     feed=None,
+    profile=None,
 ) -> Built:
     """Build order of types/context.py up to (not including) the parallel wrap and compile:
     memory plan -> load on the host (the weights the plan quantizes left unread, read
     from the checkpoint by the quantizer) -> FP16_FIX -> the plan applied (quantize,
-    place or stream onto `device`, offload, runner) -> trainable -> parameter dtypes
-    -> bind_ops -> encoders -> TEACHER -> the C heap's freed pages returned.
+    place or stream onto `device`, offload, runner) -> encoders -> `profile(backbone,
+    built)` (the FLowRA calibration; adapters exist only after it) -> trainable ->
+    parameter dtypes -> bind_ops -> TEACHER -> the C heap's freed pages returned.
     `text_tokens`: the dataset's longest caption, for the `auto` plan; `feed`: the
     rank's StreamedLoader under the encode feed (the encoders run in the encoder
     processes).
@@ -274,16 +276,21 @@ def build_model(
     )
     if auto_rows:
         engines.reports["auto"] = auto_rows
-    trainable = build_trainable(k, backbone, prec, device)
-    apply_param_dtypes(backbone, prec, _ids(trainable), k["OPTIMIZER"] == "adamw16")
-    engines.exclude_params(trainable.trainable_params())
-    backbone.bind_ops(OpSet.resolve(device, prec.compute, k["KERNELS"]))
+    ops = OpSet.resolve(device, prec.compute, k["KERNELS"])
+    backbone.bind_ops(replace(ops, fused={}))
     reserve = step_reserve(k, plan)
     if feed is None:
         vae, text, embeds = build_encoders(k, device, prec, reserve, plan)
     else:
         vae, text, embeds = fed_encoders(k, device, reserve, plan, feed)
     teacher = build_teacher(k, device)
+    if profile is not None:
+        built = Built(backbone, None, plan, engines, vae, text, embeds, feed, teacher)
+        profile(backbone, built)
+    trainable = build_trainable(k, backbone, prec, device)
+    apply_param_dtypes(backbone, prec, _ids(trainable), k["OPTIMIZER"] == "adamw16")
+    engines.exclude_params(trainable.trainable_params())
+    backbone.bind_ops(ops)
     trim_heap()
     return Built(backbone, trainable, plan, engines, vae, text, embeds, feed, teacher)
 

@@ -95,11 +95,31 @@ def _target(path: str, lyco: nn.Module, linear: nn.Module) -> Target:
     return t
 
 
+def _path_regex(path: str) -> str:
+    """A `name_algo_map` key matching exactly this module path."""
+    return re.escape(path) + "$"
+
+
+def _ranked_preset(preset: dict, config: AdapterConfig) -> dict:
+    """`preset` with one `name_algo_map` entry per ranked module: its rank as `dim`,
+    `alpha` scaled to keep the configuration's alpha/dim ratio per module."""
+    ratio = config.alpha / config.dim
+    name_map = dict(preset.get("name_algo_map") or {})
+    for path, rank in config.ranks.items():
+        name_map[_path_regex(path)] = {
+            "dim": int(rank),
+            "alpha": float(ratio) * int(rank),
+        }
+    return {**preset, "name_algo_map": name_map}
+
+
 def build_targets(
     model: nn.Module, config: AdapterConfig
 ) -> tuple[list[Target], list[NormTarget]]:
     """LyCORIS modules for every matched linear, and the norms that train directly."""
     preset, norm_patterns = resolve_preset(config.preset, config.prefix)
+    if config.ranks is not None:
+        preset = _ranked_preset(preset, config)
     LycorisNetwork.apply_preset(preset)
     kwargs = config.module_kwargs()
     deferred = Deferred(kwargs, config.lycoris_algo)
@@ -118,6 +138,18 @@ def build_targets(
     )
     loras, net.loras = net.loras, []
     paths = _paths(model)
+    if config.ranks is not None:
+        built = {paths[id(lyco.org_module[0])] for lyco in loras}
+        extra = sorted(built - set(config.ranks))
+        missing = sorted(set(config.ranks) - built)
+        if extra or missing:
+            raise ValueError(
+                f"FLOWRA ranks and the preset disagree: {len(extra)} built but not "
+                f"ranked {extra[:4]}, {len(missing)} ranked but not built {missing[:4]}"
+            )
+        loras = [
+            lyco for lyco in loras if config.ranks[paths[id(lyco.org_module[0])]] > 0
+        ]
     targets = []
     for lyco in loras:
         linear = lyco.org_module[0]

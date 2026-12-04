@@ -2,7 +2,7 @@
   <a href="./README.md" title="简体中文"><img src="https://img.shields.io/badge/语言-简体中文-blue?logo=googletranslate" alt="简体中文"></a>
 </p>
 
-# KohakuMossTrainer · NaRA / SORA / EVA / BlockSkip fork
+# KohakuMossTrainer · NaRA / SORA / EVA / FLowRA / BlockSkip fork
 
 [KohakuBlueleaf/KohakuMossTrainer](https://github.com/KohakuBlueleaf/KohakuMossTrainer)
 
@@ -11,6 +11,7 @@
 | **NaRA** | Noise-aware Rank Adaptation: the low-rank delta varies with the denoising noise level |
 | **SORA** | Skewed Orthogonal Rotation Adaptation: diagonal calibration + near-orthogonal rotation |
 | **EVA** | Explained Variance Adaptation: initialise the input-side factors from activation SVDs |
+| **FLowRA** | Flow-guided Rank Allocation: per-module ranks from calibration-pass trajectory change x gradient norm x weight norm |
 | **BlockSkip** | DiT-BlockSkip: dynamic patch sampling + block skipping with precomputed residuals — **near-catastrophic quality loss on MOSS-Image** |
 | **SVIR+EK** | static quality inspection at every checkpoint write: SVIR spectral intrusion ratio + EK excess kurtosis, no inference |
 | **Loraspectra(optional)** | rank audit at step N through the optional loraspectra CLI: stable rank / energy rank / MP rank and DIM utilisation |
@@ -67,12 +68,35 @@ the real training data initialises the adapter's input-side factors to roughly t
 directions. It raises the starting point of convergence.
 
 - Layers that share an input (q / k / v) are identified by an activation fingerprint and
-  calibrated only once.
+  calibrated only once; layers may carry different ranks (e.g. FLowRA), so the
+  shared-input SVD is sized to the group's largest rank.
 - `ALGO` must support EVA (LoRA / LoCon, LoKr and their NaRA variants);
   `DROPOUT['module']` must be 0.
 
-### DiT-BlockSkip
+### FLowRA
 
+```
+FLOWRA = {
+    "budget": 0.0087,   # fraction of the base's parameters (<1), or an absolute adapter-parameter count
+    "batches": 32,      # calibration batches
+    "gamma": 1.0,       # allocation exponent, 1 = proportional to criticality
+    "max_rank": None,   # per-module rank cap; None leaves it to min(m, n) and the budget
+}
+```
+
+The base turns each joint block's hidden-state trajectory into a flow-change descriptor (velocity x acceleration
+x directional alignment), fuses it with the output-gradient norm and the weight's
+Frobenius norm into a criticality `C = |D| · ‖∇_h L‖ · ‖W‖_F`, and runs a proportional
++ greedy integer allocation under a trainable-parameter budget. Every module gets its
+own rank (0 = not adapted, dropped).
+
+- `dim = rank`,`alpha = rank · ALPHA / DIM` . `DIM` remains only as the alpha-ratio denominator.
+- The allocation is written to `<run>/flowra_ranks.json` A fresh run in the same directory reuses it too when the allocation knobs (preset / variant / transformer / budget /
+  gamma / max_rank) match; delete the file to force a recalibration.
+- `ALGO` must be `"lora"` / `"locon"` ; it composes with DoRA
+  and EVA, not with NaRA / LoKr / LoHa.
+
+### DiT-BlockSkip
 
 - **Dynamic patch sampling** (`RESOLUTION_MODE = "patch"`): every sample trains at a
   fixed low resolution `smin × smin`; the crop side grows linearly with the sample's
@@ -161,6 +185,16 @@ EVA = {"batches": 32, "min_batches": 4, "sim_thresh": 0.99, "precision": "fp32"}
 
 `RESUME` / `INIT_FROM` skip the calibration.
 
+FLowRA:
+
+```python
+ALGO = "lora"
+FLOWRA = {"budget": 74_317_824, "batches": 32, "gamma": 1.0, "max_rank": 64}
+# or as a fraction: {"budget": 0.0087}
+```
+
+`EVA` runs after it and initialises the input-side factors at the allocated ranks.
+
 BlockSkip:
 
 ```python
@@ -222,6 +256,15 @@ small; larger `r_p` has diminishing returns while inference cost rises monotonic
 | `min_batches` | 4 | lower bound on batches |
 | `sim_thresh` | 0.99 | per-component cosine between consecutive incremental SVDs that counts as converged |
 | `precision` | `"fp64"` | `"fp64"` / `"fp32"` |
+
+### FLowRA parameters
+
+| key | default | meaning |
+| --- | --- | --- |
+| `budget` | 0.0087 | fraction of the base's parameters ((0,1)) or an absolute adapter-parameter count (>=1); one rank costs `m + n` of its module |
+| `batches` | 32 | calibration batches |
+| `gamma` | 1.0 | allocation exponent, 1 = proportional to criticality |
+| `max_rank` | `None` | per-module rank cap; `None` leaves it to `min(m, n)` and the budget |
 
 ### BlockSkip parameters
 
@@ -303,6 +346,11 @@ count**.
 fp32 precision loss: with a fixed seed the largest principal-angle difference between
 fp32 and fp64 is 0.10.
 
+### Compute: FLowRA calibration
+
+- One-time: about 2-3x a training step of the same batch. 
+- **When turning on prewarm tuning, the varying rank sizes can lead to a lot of time spent on prewarm calculations. It's recommended to avoid turning on FlowRA and prewarm tuning at the same time.**
+
 ### Compute: Pre-Diag's cost depends on what the delta costs
 
 Pre-Diag has to read that delta on every forward to apply the per-channel calibration,
@@ -373,6 +421,8 @@ The rotation (Post-Ortho) is the main cost: it reads and writes the whole
   is 0.
 - EVA's convergence log (`N/M converged`) reads low on degenerate subspaces because the
   per-component cosine flips between ±1; this is normal.
+- `FLOWRA` refuses `INIT_FROM` and non-joint-block targets (drop the text / modulation /
+  head targets from the preset).
 - `DORA_COLLAB`'s `ρ_target = −0.55` is a statistic measured on CLIP / Flickr30k full fine-tuning. 
 
 ## How it works
@@ -414,6 +464,17 @@ EVA changes the starting values training begins from.
 - LoKr / NaRA-LoKr: the top eigenvectors of the block Gram matrix (the dominant
   directions under the Kronecker constraint); `w2_a = 0` and `w1` keeps its random
   initialisation.
+
+## FLowRA
+
+FLowRA fixes each module's rank before training starts; the ranks never change during training.
+
+- In the calibration forwards each joint block's hidden-state trajectory is
+  `[in0, mid0, out0, mid1, out1, …]`; attention targets are centred on `mid_l` and FFN
+  targets on `out_l` to compute the per-sample flow change `D`.
+- Criticality `C_l = |D_l| · ‖∇_h L‖ · ‖W_l‖_F`; under the budget `B` a proportional
+  allocation followed by greedy integer rounding spends the parameters where the model
+  is most sensitive.
 
 ## Magnitude-direction collaboration
 
@@ -459,6 +520,11 @@ meaned over blocks, with a gain that grows with the deviation and is clipped.
 
 - Paper: <https://arxiv.org/abs/2410.07170>
 - Repository: <https://github.com/ml-jku/EVA>
+
+### FLowRA — Flow-Guided Rank Allocation
+
+- Paper: <https://doi.org/10.3390/make8110389>
+- Repository: <https://github.com/user321459/flowra>
 
 ### NaRA — Noise-Aware Rank Adaptation
 

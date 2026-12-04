@@ -440,7 +440,9 @@ class LycoAdapterSet:
             "kohakumoss_prefix": config.prefix,
             "kohakumoss_algo": config.algo,
             "ss_network_module": "lycoris.kohya",
-            "ss_network_dim": str(config.dim),
+            "ss_network_dim": str(
+                max(config.ranks.values()) if config.ranks else config.dim
+            ),
             "ss_network_alpha": str(config.alpha),
             "ss_network_args": json.dumps(
                 {"algo": config.lycoris_algo, **config.module_kwargs()},

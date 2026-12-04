@@ -41,6 +41,7 @@ from kohakumoss.parallel.launch import (
 from kohakumoss.parallel.telemetry.report import build_rank_callbacks, rank_layout
 from kohakumoss.precision import autocast_factory, build_precision
 from kohakumoss.training import blockskip, shutdown
+from kohakumoss.training.build.flowra_calibrate import calibrator_for
 from kohakumoss.training.build.kernels import (
     adapter_prewarm_devices,
     attach_text_prewarm,
@@ -350,8 +351,9 @@ def worker(
             f"[{bs.n}, {depth - bs.m})"
         )
     with timed(log, "building model, adapters and encoders"):
+        profile = calibrator_for(k, loader, output_dir, device, prec, rank, world)
         built = build_model(
-            k, device, prec, world, loader.dataset.text_tokens_max(), streamed
+            k, device, prec, world, loader.dataset.text_tokens_max(), streamed, profile
         )
     log_object(log, "training memory plan", built.plan)
     for message, fields in placement_lines(k, built, device):

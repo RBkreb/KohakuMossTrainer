@@ -93,9 +93,11 @@ DIM`), so a run never assumes an init it did not get.
 
 ## Scope
 
-Uniform rank: the paper's cross-layer rank redistribution (explained-variance budget
-reallocation) is **not** in this version — it needs per-layer dims at module build,
-before calibration. Exports are unchanged: EVA only sets starting values, every
-format and the inference stack see ordinary factors.
+EVA does not redistribute ranks (the paper's explained-variance budget reallocation);
+FLowRA is the knob that does, and EVA runs after it. Per-layer ranks are fine: the
+input activations are the same for every module, and an alias group (q / k / v share
+one input) fits one incremental SVD sized to the group's largest rank, each member
+slicing its own `lora_dim`. Exports are unchanged: EVA only sets starting values,
+every format and the inference stack see ordinary factors.
 
 Dependency: `torch-incremental-pca` (the paper's own incremental SVD implementation).

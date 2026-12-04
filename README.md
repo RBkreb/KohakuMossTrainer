@@ -2,7 +2,7 @@
   <a href="./README_EN.md" title="English"><img src="https://img.shields.io/badge/Language-English-blue?logo=github" alt="English"></a>
 </p>
 
-# KohakuMossTrainer · NaRA / SORA / EVA / BlockSkip fork
+# KohakuMossTrainer · NaRA / SORA / EVA / FLowRA / BlockSkip fork
 
 [KohakuBlueleaf/KohakuMossTrainer](https://github.com/KohakuBlueleaf/KohakuMossTrainer)
 
@@ -11,6 +11,7 @@
 | **NaRA** | Noise-aware Rank Adaptation：低秩增量随去噪噪声水平变化 |
 | **SORA** | Skewed Orthogonal Rotation Adaptation：对角标定 + 近正交旋转 | 
 | **EVA** | Explained Variance Adaptation：用激活 SVD 初始化输入侧因子 |
+| **FLowRA** | Flow-guided Rank Allocation：校准前向的轨迹变化 × 梯度范数 × 权重范数，为每个模块自动分配独立秩 |
 | **BlockSkip** | DiT-BlockSkip：动态 patch 采样 + 跳层残差预计算，**在 MOSS-Image 上质量损失接近灾难** |
 | **SVIR+EK** | 每次保存权重时的静态质量检查：SVIR 谱侵入比 + EK 超额峰度 |
 | **Loraspectra(可选)** | 第 N 步的秩谱审计：调用可选的 loraspectra CLI，输出稳定秩 / 能量秩 / MP 秩与 DIM 利用率 |
@@ -63,9 +64,27 @@ EVA = {
 ```
 训练开始前用真实训练数据的**输入激活**做主元素分析，将适配器的输入侧因子初始化为大致方向。提升收敛起点。
 
-- 共享输入的层（q / k / v）由激活指纹识别，只校准一次。
+- 共享输入的层（q / k / v）由激活指纹识别；每层秩可以不同，共享输入的 SVD 按组内最大秩进行切片。
 - `ALGO` 必须支持 EVA（LoRA / LoCon、LoKr 及其 NaRA 变体）；
   `DROPOUT['module']` 必须为 0。
+
+### FLowRA
+
+```
+FLOWRA = {
+    "budget": 0.0087,   # 基座参数的比例（<1）；或绝对适配器参数数
+    "batches": 32,      # 校准批次
+    "gamma": 1.0,       # 分配指数，1 = 与临界度成正比
+    "max_rank": None,   # 单模块秩上限；None 只受 min(m, n) 与预算约束
+}
+```
+
+使用基座进行一次校准：每个 joint block 的隐状态轨迹给出流变化描述符（速度 × 加速度 × 方向一致性），与输出梯度范数、权重 Frobenius 范数合成临界度
+`C = |D| · ‖∇_h L‖ · ‖W‖_F`，再在可训练参数预算下做比例 + 贪心整数分配。从而使每个模块自适应分配秩（0 = 不适配，直接丢弃）。
+
+- `dim = rank`，`alpha = rank · ALPHA / DIM`。`DIM` 只作为 alpha 比率的分母保留。
+- 分配结果缓存写入 `<run>/flowra_ranks.json`。删除该文件强制重新校准。
+- 只支持 `ALGO = "lora" / "locon"`；可与 DoRA、EVA 组合，NaRA / LoKr / LoHa 不支持。
 
 ### DiT-BlockSkip
 
@@ -147,6 +166,16 @@ EVA = {"batches": 32, "min_batches": 4, "sim_thresh": 0.99, "precision": "fp32"}
 
 `RESUME` / `INIT_FROM` 会跳过校准。
 
+FLowRA：
+
+```python
+ALGO = "lora"
+FLOWRA = {"budget": 74_317_824, "batches": 32, "gamma": 1.0, "max_rank": 64}
+# 或按比例：{"budget": 0.0087}
+```
+
+`EVA` 在其后运行，按分配好的秩初始化输入侧因子。
+
 BlockSkip：
 
 ```python
@@ -206,6 +235,15 @@ RANK_CHECK = {"step": 10}   # 或 True；{"step","layers","keep","timeout"}
 | `min_batches` | 4 | 下限批次 |
 | `sim_thresh` | 0.99 | 相邻两次增量 SVD 的逐分量余弦相似度判定校准成功的阈值 |
 | `precision` | `"fp64"` | `"fp64"` / `"fp32"`|
+
+### FLowRA 参数
+
+| key | 默认 | 含义 |
+| --- | --- | --- |
+| `budget` | 0.0087 | 基座参数的比例（(0,1)）或绝对适配器参数数（≥1）；单个秩的成本等于单个模块的 `m + n` |
+| `batches` | 32 | 校准批次 |
+| `gamma` | 1.0 | 分配指数，1 = 与临界度成正比 |
+| `max_rank` | `None` | 单模块秩上限；`None` 时只受 `min(m, n)` 与预算约束 |
 
 ### BlockSkip 参数
 
@@ -282,6 +320,10 @@ EVA 的成本是 `MAX_TOKENS × batches × 层数`，**与数据集大小和步�
 
 fp32精度损失：固定种子下 fp32/fp64 的最大角度差为 0.10。
 
+### 计算：FLowRA 校准
+
+- 一次性成本：每批约为同批训练步的 2–3 倍计算耗时。
+- **开启prewarm调优时，由于多样化的秩大小，会导致大量的调优预热计算耗时，建议互斥开启FlowRA和调优prewarm**
 ### 计算：Pre-Diag 的成本取决于 delta 的代价
 
 Pre-Diag 在每次前向计算时都需要 delta 才能做逐通道标定，
@@ -340,6 +382,7 @@ RTX 3090，attn 3072×3072 / 12288 token，fwd+bwd，bf16，单层合成基准
   均匀 fold 可精确导出（`R(cW) = cR(W)`），逐行 fold 会按层拒绝。
   默认 `PRESET` 下逐行层数为 0。
 - EVA 的收敛日志（`N/M converged`）在退化子空间上会偏低：逐分量余弦会在 ±1 之间摆动，这是正常现象。
+- `FLOWRA` 拒绝 `INIT_FROM` 与非 joint-block target（preset 中的文本 / 调制 / head 目标需先去掉）。
 - `DORA_COLLAB` 的 `ρ_target = −0.55` 是在 CLIP / Flickr30k 全参微调上得到的统计量。
 
 ## 原理
@@ -373,6 +416,15 @@ EVA 更改训练起步初始值。
 - 每层一个 `SVDHook`，对层输入的 token 行做增量 PCA。
 - LoRA / LoCon / NaRA：`lora_down = components[:DIM]`，`lora_up = 0`。
 - LoKr / NaRA-LoKr：取块 Gram 矩阵的顶部特征向量（Kronecker 约束下的主导方向）；`w2_a = 0`，`w1` 保持随机初始化。
+
+## FLowRA
+
+FLowRA 在训练开始前决定每个模块的秩。
+
+- 校准前向中每个 joint block 的隐状态轨迹是 `[in0, mid0, out0, mid1, out1, …]`；
+  attention target 以 `mid_l` 为中心、FFN target 以 `out_l` 为中心，计算逐样本的
+  流变化 `D`。
+- 临界度 `C_l = |D_l| · ‖∇_h L‖ · ‖W_l‖_F`；在预算 `B` 下按比例分配再贪心整数化。
 
 ## 幅度-方向协同
 
@@ -417,6 +469,11 @@ DoRA 的幅度 `m` 与方向 `V/‖V‖` 是两套参数；全参微调上发现
 
 - 论文：<https://arxiv.org/abs/2410.07170>
 - 仓库：<https://github.com/ml-jku/EVA>
+
+### FLowRA — Flow-Guided Rank Allocation
+
+- 论文：<https://doi.org/10.3390/make8110389>
+- 仓库：<https://github.com/user321459/flowra>
 
 ### NaRA — Noise-Aware Rank Adaptation
 

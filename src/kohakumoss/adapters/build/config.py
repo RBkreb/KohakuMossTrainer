@@ -58,6 +58,7 @@ class AdapterConfig:
     algo: str = "lora"
     preset: str | dict = "attn-mlp"
     dim: int = 32
+    ranks: dict[str, int] | None = None
     alpha: float = 32.0
     algo_kwargs: dict = field(default_factory=dict)
     dora: bool = False
@@ -125,6 +126,16 @@ class AdapterConfig:
             )
         if self.dim <= 0 and not (rec is not None and rec.rankless):
             problems.append(f"DIM must be positive, got {self.dim}")
+        if self.ranks is not None:
+            bad = sorted(
+                path
+                for path, rank in self.ranks.items()
+                if isinstance(rank, bool) or not isinstance(rank, int) or rank < 0
+            )
+            if bad:
+                problems.append(
+                    f"FLOWRA ranks must be non-negative ints per module path, got {bad[:4]}"
+                )
         if self.dora and self.dropout > 0:
             problems.append("DORA ignores input dropout; set DROPOUT['input']=0")
         if self.nara and (rec is None or not rec.supports_nara):
@@ -256,10 +267,13 @@ def config_from_knobs(cfg: dict) -> AdapterConfig:
     post_rank, initial_s_p = _sora_post(cfg.get("SORA_POST_ORTHO", 0))
     raw_eva = cfg.get("EVA")
     eva = None if raw_eva is None or raw_eva is False else dict(raw_eva or {})
+    raw_ranks = cfg.get("FLOWRA_RANKS")
+    ranks = None if not raw_ranks else {str(p): int(r) for p, r in raw_ranks.items()}
     return AdapterConfig(
         algo=cfg.get("ALGO", "lora"),
         preset=preset,
         dim=int(cfg.get("DIM", 32)),
+        ranks=ranks,
         alpha=float(cfg.get("ALPHA", 32.0)),
         algo_kwargs=algo_kwargs,
         dora=bool(cfg.get("DORA", False)),
