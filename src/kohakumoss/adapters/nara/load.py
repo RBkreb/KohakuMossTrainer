@@ -24,6 +24,10 @@ def hyper_from(tensors: dict, meta: dict, device) -> NaraHyper:
     if spec:
         fields = json.loads(spec)
         dim, kwargs = int(fields["dim"]), fields.get("algo_kwargs", {})
+        ranks = fields.get("ranks") or {}
+        if ranks:
+            # FLowRA sizes the hyper by the largest rank, not the nominal DIM
+            dim = max(int(r) for r in ranks.values())
     elif "ss_network_args" in meta:
         dim = int(meta["ss_network_dim"])
         kwargs = json.loads(meta["ss_network_args"])

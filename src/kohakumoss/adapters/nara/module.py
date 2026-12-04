@@ -32,19 +32,25 @@ class NaraMixin:
             raise RuntimeError(f"{self.lora_name}: no shared NaRA hypernetwork wired")
         return hyper
 
+    def _leading(self, cores: Tensor) -> Tensor:
+        """The layer's rank-sized block of the shared hyper's core. FLowRA sizes the
+        hyper by the largest rank; uniform ranks slice to a view."""
+        r = int(self.lora_dim)
+        return cores[..., :r, :r]
+
     def core_at(self, sigma: float) -> Tensor:
         """C at one fixed noise level (export / merge), fp32 on the hyper's device."""
         hyper = self.shared
         device = next(hyper.parameters()).device
         s = torch.tensor([float(sigma)], device=device, dtype=torch.float32)
-        return hyper(s)[0]
+        return self._leading(hyper(s)[0])
 
     def sample_cores(self, x: Tensor) -> tuple[Tensor, Tensor]:
         """(one core per sample in `x`'s dtype, the token -> sample rows) of the
         step's noise level, through the layer's axis."""
         sigma, seq = get_context()
         rows = rows_of(seq, self.nara_axis, sigma.shape[0], sigma.device)
-        return self.shared(sigma).to(x.dtype), rows
+        return self._leading(self.shared(sigma)).to(x.dtype), rows
 
     def dora_ratio(self, w: Tensor, detach: bool) -> tuple[Tensor, Tensor]:
         """(mag / ||W + dW(sigma_s)|| per sample over the DoRA axis, fp32
@@ -52,7 +58,7 @@ class NaraMixin:
         live cores: no static-BA norm cache or fused kernel applies."""
         sigma, seq = get_context()
         rows = rows_of(seq, self.nara_axis, sigma.shape[0], sigma.device)
-        cores = self.shared(sigma)
+        cores = self._leading(self.shared(sigma))
         norms = self.dora_norms(w.to(cores.device), cores)
         norms = norms + torch.finfo(torch.float32).eps
         if detach:

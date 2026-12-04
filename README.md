@@ -84,7 +84,9 @@ FLOWRA = {
 
 - `dim = rank`，`alpha = rank · ALPHA / DIM`。`DIM` 只作为 alpha 比率的分母保留。
 - 分配结果缓存写入 `<run>/flowra_ranks.json`。删除该文件强制重新校准。
-- 只支持 `ALGO = "lora" / "locon"`；可与 DoRA、EVA 组合，NaRA / LoKr / LoHa 不支持。
+- 只支持 `ALGO = "lora" / "locon"`；可与 DoRA、EVA 组合；NaRA 亦可：
+  共享超网络按最大秩构建，每层读取其前 r×r 子块。LoKr / LoHa 不支持
+  （逐秩预算按 LoRA 的 `m + n` 计价）。
 
 ### DiT-BlockSkip
 
@@ -324,6 +326,7 @@ fp32精度损失：固定种子下 fp32/fp64 的最大角度差为 0.10。
 
 - 一次性成本：每批约为同批训练步的 2–3 倍计算耗时。
 - **开启prewarm调优时，由于多样化的秩大小，会导致大量的调优预热计算耗时，建议互斥开启FlowRA和调优prewarm**
+- 与 NaRA 组合时，共享超网络的输出层按最大秩的平方增长，超网络参数量随之增加。
 ### 计算：Pre-Diag 的成本取决于 delta 的代价
 
 Pre-Diag 在每次前向计算时都需要 delta 才能做逐通道标定，
@@ -399,6 +402,7 @@ C(sigma) = I_r + c_scale · F(e_sigma)
 - `F` 是一个小型 MLP，`e` 是噪声水平的高斯 Fourier 嵌入；
   **所有被适配层共享同一个超网络**，每层只保存 A（`lora_down`）/ B（`lora_up`）。
 - mapper 末层零初始化，初始 `C = I`，NaRA 退化为普通 LoRA。
+- FLowRA 逐模块秩时：超网络按最大秩构建，每层读取核心的前 r×r 子块。
 - 条件化按 packed batch 的**每个样本**进行（sigma `[B]` -> 核心 `[B, r, r]`，fp32），
   沿层的 token 轴展开，与 T-LoRA 的 掩码机制一致。
 

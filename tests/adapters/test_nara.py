@@ -3,6 +3,8 @@ independent fp64 formula (forward and backward, per-sample sigma over a packed l
 the step state captures the noise level, the native / raw / comfy exports round-trip
 through the inference stack, and the configuration refuses what the kind cannot do."""
 
+import json
+from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,7 @@ from kohakumoss.adapters.bind.context import Draws
 from kohakumoss.adapters.nara import clear_context, set_context
 from kohakumoss.adapters.nara.context import get_context
 from kohakumoss.adapters.nara.hyper import NaraHyper
+from kohakumoss.adapters.nara.load import hyper_from
 from kohakumoss.adapters.train.steps import StepPlan
 from kohakumoss.model.linear import MossLinear
 from kohakumoss.types.seqinfo import build_seqinfo
@@ -558,3 +561,59 @@ def test_state_dict_covers_the_hypernetwork():
     )
     names = {n for n, _ in aset.named_trainable()}
     assert "nara_hyper.mapper.0.weight" in names
+
+
+def test_mixed_ranks_read_leading_core_blocks():
+    """FLowRA gives every module its own rank: one hyper sized by the largest rank,
+    each layer applying its leading r x r block of the core."""
+    g = torch.Generator().manual_seed(7)
+    ws = {n: torch.randn(OUT, IN, generator=g) * 0.1 for n in "qkv"}
+    bs = {n: torch.randn(OUT, generator=g) * 0.1 for n in "qkv"}
+    x = torch.randn(40, IN, generator=g)
+    block = nn.Module()
+    block.proj = nn.ModuleDict({n: dense_linear(ws[n], bs[n]) for n in "qkv"})
+    root = nn.Module()
+    root.layers = nn.ModuleList([block])
+    root.requires_grad_(False)
+    ranks = {"layers.0.proj.q": 2, "layers.0.proj.k": 5, "layers.0.proj.v": 3}
+    config = AdapterConfig(
+        algo="lora",
+        preset="attn",
+        dim=DIM,
+        alpha=float(DIM),
+        ranks=ranks,
+        nara=True,
+        backend="torch",
+    )
+    aset = apply(root, config)
+    assert aset.shared.dim == max(ranks.values())
+    perturb(aset)
+    sigma, seq = layout()
+    set_context(sigma, seq)
+    core = ref_hyper(aset.shared, sigma, torch.float32)
+    for t in aset.targets:
+        name = t.path.rsplit(".", 1)[-1]
+        r = ranks[t.path]
+        cores = core[:, :r, :r].index_select(0, seq.seg_joint.long())
+        expected = ref_forward(ws[name], bs[name], x, t.lyco, cores, torch.float32)
+        assert torch.allclose(t.linear(x), expected, atol=1e-6), t.path
+    aset.remove()
+
+
+def test_hyper_reload_uses_the_largest_rank():
+    """A mixed-rank state records the nominal DIM and the per-module ranks; the
+    hyper is rebuilt at the largest rank."""
+    hyper = NaraHyper(6)
+    config = AdapterConfig(
+        algo="lora",
+        preset="attn",
+        dim=DIM,
+        alpha=float(DIM),
+        ranks={"layers.0.proj.q": 6, "layers.0.proj.k": 2},
+        nara=True,
+    )
+    meta = {"kohakumoss_spec": json.dumps(asdict(config))}
+    loaded = hyper_from(hyper.state_dict(), meta, "cpu")
+    assert loaded.dim == 6
+    sigma = torch.tensor([0.5])
+    assert torch.equal(loaded(sigma), hyper(sigma))

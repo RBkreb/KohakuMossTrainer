@@ -93,8 +93,8 @@ own rank (0 = not adapted, dropped).
 - `dim = rank`,`alpha = rank · ALPHA / DIM` . `DIM` remains only as the alpha-ratio denominator.
 - The allocation is written to `<run>/flowra_ranks.json` A fresh run in the same directory reuses it too when the allocation knobs (preset / variant / transformer / budget /
   gamma / max_rank) match; delete the file to force a recalibration.
-- `ALGO` must be `"lora"` / `"locon"` ; it composes with DoRA
-  and EVA, not with NaRA / LoKr / LoHa.
+- `ALGO` must be `"lora"` / `"locon"`; it composes with DoRA and EVA, and with NaRA: the shared hypernetwork is sized by the largest rank and each
+  module reads its leading r x r block. LoKr / LoHa are refused (the per-rank budget is LoRA's `m + n` parameterisation).
 
 ### DiT-BlockSkip
 
@@ -350,6 +350,7 @@ fp32 and fp64 is 0.10.
 
 - One-time: about 2-3x a training step of the same batch. 
 - **When turning on prewarm tuning, the varying rank sizes can lead to a lot of time spent on prewarm calculations. It's recommended to avoid turning on FlowRA and prewarm tuning at the same time.**
+- With NaRA the shared hypernetwork's output layer grows with the largest rank squared; the hyper's parameter count grows accordingly.
 
 ### Compute: Pre-Diag's cost depends on what the delta costs
 
@@ -442,6 +443,8 @@ C(sigma) = I_r + c_scale · F(e_sigma)
   (`lora_up`).
 - The mapper's last layer starts at zero, so initially `C = I` and NaRA reduces to plain
   LoRA.
+- With FLowRA's per-module ranks the hypernetwork is sized by the largest rank and each
+  layer reads its leading r x r core block.
 - Conditioning is **per sample** of the packed batch (sigma `[B]` -> cores `[B, r, r]`,
   fp32), expanded along the layer's token axis, consistent with T-LoRA's masking scheme.
 

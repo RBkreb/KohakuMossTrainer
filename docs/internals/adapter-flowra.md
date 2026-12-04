@@ -29,7 +29,10 @@ FLOWRA = {"budget": 0.0087, "batches": 32, "gamma": 1.0, "max_rank": None}
 `name_algo_map` with `alpha = ALPHA / DIM * rank`, i.e. the module keeps the run's
 effective `ALPHA / DIM` scale). `INIT_FROM` is refused: the ranks set the adapter
 shapes a run trains. `DIM` stays as the alpha ratio denominator. DoRA composes (its
-magnitude is rank-independent); NaRA / LoKr / LoHa are refused.
+magnitude is rank-independent), and so does NaRA (`NARA = True`): the shared
+hypernetwork is sized by the largest rank and each module reads its leading `r x r`
+core block. LoKr / LoHa are refused — the per-rank budget is LoRA's `m + n`
+parameterisation.
 
 ## Where it runs
 
@@ -77,7 +80,9 @@ rank-0 modules before binding, and raises when the preset's matched paths and th
 rank table disagree. Checkpoints / exports see ordinary per-layer LyCORIS factors:
 `fused_lora` (ComfyUI fused qkv) already concatenates heterogeneous ranks block-
 diagonally, and the inference path rebuilds modules from the state file's own
-shapes.
+shapes. With `NARA = True` the shared hypernetwork is sized by `max(ranks)`; a state
+file records the nominal `dim` and the `ranks`, and `nara/load.py` rebuilds the hyper
+at the largest rank.
 
 ## Not ported
 

@@ -19,9 +19,11 @@ from kohakumoss_common.calls import nothing
 
 
 def _shared(config) -> NaraHyper:
-    """The set's one hypernetwork, sized by DIM and the nara_* knobs."""
+    """The set's one hypernetwork, sized by the largest adapted rank (FLowRA gives
+    every module its own) or DIM; each module reads its leading r x r block."""
     kwargs = {k[5:]: v for k, v in config.algo_kwargs.items() if k.startswith("nara_")}
-    return NaraHyper(config.dim, **kwargs)
+    dim = max(config.ranks.values()) if config.ranks else config.dim
+    return NaraHyper(dim, **kwargs)
 
 
 def _nara_as_lora(t) -> dict:

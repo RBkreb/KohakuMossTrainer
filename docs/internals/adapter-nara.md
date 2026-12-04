@@ -16,6 +16,12 @@ to LoRA. The reference implementation targets masked diffusion LLMs (one scalar
 noise level per batch); here the conditioning is per sample of the packed batch,
 expanded to the layer's token axis exactly like T-LoRA's masks.
 
+With FLowRA (`ALGO` lora / locon + `NARA = True` + `FLOWRA`) the adapted layers get
+per-module ranks, so the one mapper is sized by the **largest** rank and every module
+reads the leading `r x r` block of the core (`NaraMixin._leading`): layers stay
+principal sub-blocks of one shared matrix and `C = I` still holds at init. Uniform-rank
+runs slice to a view.
+
 ## Pieces
 
 | piece | file | role |
@@ -30,7 +36,8 @@ expanded to the layer's token axis exactly like T-LoRA's masks.
 ## Ownership of the shared hypernetwork
 
 `apply()` builds one `NaraHyper` per adapter set (`Kind.shared_module(config)`, sized
-by `DIM` and the `nara_*` knobs), places it in the master dtype and registers it under
+by the largest adapted rank — `DIM` without FLowRA — and the `nara_*` knobs), places
+it in the master dtype and registers it under
 the model root as `nara_hyper` — where DDP's reducer and the offload walkers see it
 (the block streamers only stream block lists, so it stays resident; it is a few MB).
 `LycoAdapterSet` owns its state:
